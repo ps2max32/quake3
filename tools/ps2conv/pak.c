@@ -28,7 +28,8 @@
    nearest palette entry. A 4-bit palette (half the GS memory, half the bytes
    to send) when the image has 16 colours or fewer, or when 16 colours leave
    level 0 within T4DB dB (peak signal to noise, over its channels) of the
-   full-colour texels.
+   full-colour texels; the latter not for the pictures that fill the screen
+   (their shades would band).
 
    .p8 layout (little-endian):
        char  magic[4]   "P8T1"
@@ -622,7 +623,7 @@ static void palette(const struct uc *a, u32 npx, int alpha, int n, u8 (*pal)[4],
 /* ---- one image ---- */
 
 /* the .p8 (malloc'd) of an image's file; its level 0's squared error in *mse */
-static u8 *convert(const u8 *data, u32 n, int is_tga, int maxside, u32 *outn, double *mse) {
+static u8 *convert(const u8 *data, u32 n, int is_tga, int maxside, int full, u32 *outn, double *mse) {
   struct img im;
   if ((is_tga ? tga : jpg)(data, n, &im))
     return 0;
@@ -694,8 +695,9 @@ static u8 *convert(const u8 *data, u32 n, int is_tga, int maxside, u32 *outn, do
   } else
     palette(uc, nu, alpha, 256, pal, &np);
   static struct nn t;
-  /* 16 colours, when they keep level 0 within T4DB dB */
-  if (np > 16) {
+  /* 16 colours, when they keep level 0 within T4DB dB; never for a picture
+     that fills the screen: its smooth shades band with 16 */
+  if (np > 16 && !full) {
     static u8 p16[256][4];
     int n16;
     palette(uc, nu, alpha, 16, p16, &n16);
@@ -836,7 +838,7 @@ int cv_pak(const char *out_pk3, const char *gamedir, int maxside) {
     u32 l = (u32)strlen(nm), n, on;
     u8 *d = pk3_read(s, pick[k], &n);
     double mse;
-    u8 *p8 = d ? convert(d, n, !strcmp(nm + l - 4, ".tga"), full_screen(nm) ? MAXFULL : two_d(nm) ? MAX2D : maxside, &on, &mse) : 0;
+    u8 *p8 = d ? convert(d, n, !strcmp(nm + l - 4, ".tga"), full_screen(nm) ? MAXFULL : two_d(nm) ? MAX2D : maxside, full_screen(nm), &on, &mse) : 0;
     free(d);
     if (!p8) {
       cv_log("skipped %s: not an image this reads", nm);
