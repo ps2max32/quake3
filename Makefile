@@ -314,6 +314,6 @@ package:
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run pak map clean package convert
+.PHONY: all run pak map clean package convert FORCE
 
 -include $(shell find $(OUT) -name '*.d' 2>/dev/null)
