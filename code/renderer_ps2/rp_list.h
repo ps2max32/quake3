@@ -26,7 +26,7 @@ struct rp_plane {
 struct rp_view {
 	float org[3], F[3], L[3], U[3];
 	float fx, fy;               /* pixels a unit at distance 1 */
-	float flod;                 /* fx at a picture 1920 wide: the textures' levels (r_ps2width) */
+	float flod;                 /* fx at the picture's whole width (rp_full_w): the textures' levels (r_ps2width) */
 	float cx, cy;               /* the view's centre in the GS's coordinates (2048: the picture's) */
 	float rowx[3], rowy[3];     /* a world direction to GS x * w and y * w */
 	struct rp_plane fr[5];      /* the frustum: near, left, right, bottom, top */
@@ -201,6 +201,7 @@ void rp_list_end(void);
    on VU1 (the programs that cut). The GS's own range is 2047. r_ps2guardx,
    r_ps2guardy. */
 extern float rp_guard_x, rp_guard_y;
+extern u32 rp_full_w; /* the picture's whole width (rp_main.c's screen) */
 extern unsigned rp_debug;
 /* 1: the world's and the models' textures between two of their levels
    (TEX1's MMIN 5), not from the nearest one (4): no line on a floor where

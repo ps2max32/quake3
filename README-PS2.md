@@ -34,6 +34,16 @@ marker; `ARGS` is added to the command line.
 Not done yet: cinematics (stubbed), network play; lightmap colour comes from
 the vertex light.
 
+## The PS2 renderer's video mode (`REN=ps2`)
+
+`code/renderer_ps2` draws in the system's video mode (the shell's settings, `<mx/screen.h>`),
+always by beam racing: a field's lines when interlaced (1080i 1920 x 540, 480i 640 x 224, 576i
+640 x 256), all lines when progressive (480p 640 x 448, 720p 1280 x 720), as wide as the mode's
+area but not wider than 1920 (1080 lines), 1280 (720p) or 720 (the others). The game draws in
+1080 lines as wide as the TV's shape (`r_availableModes`: 16:9 1920x1080, 4:3 about 1440x1080),
+so the view and the menus keep their shape. The half width for a time under load (`r_ps2width 0`)
+only at 1280 wide and more.
+
 ## Video modes: 1080i, beam racing, 24-bit colour
 
 Setup, System, Graphics sets them; Apply restarts the renderer (`vid_restart`), whose

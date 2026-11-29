@@ -123,7 +123,7 @@ void rp_view_rect(const struct rp_cam *cam, float x, float y, float w, float h) 
 	struct rp_view *v = &rp_view;
 	float tx = tan_deg(cam->fov_x * 0.5f), ty = tan_deg(cam->fov_y * 0.5f);
 	v->fx = w * 0.5f / tx, v->fy = h * 0.5f / ty;
-	v->flod = v->fx * 1920.0f / (float)mx_gs.w;
+	v->flod = v->fx * (float)rp_full_w / (float)mx_gs.w;
 	v->cx = 2048.0f + x + w * 0.5f - (float)mx_gs.w * 0.5f;
 	v->cy = 2048.0f + y + h * 0.5f - (float)mx_gs.h * 0.5f;
 	/* the planes of the guard band, as tangents from the view's centre: the

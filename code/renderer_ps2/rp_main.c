@@ -1,8 +1,11 @@
 /* rp_main.c: the PS2's own renderer (PLAN-PS2.md): the engine's refexport_t
    (renderercommon/tr_public.h) on maxsdk, without renderergl1 and libgl.
 
-   The screen is 1080i by beam racing (<mx/hires.h>: a field of 1920 x 540,
-   drawn in strips ahead of the beam, each strip from a record of its own).
+   The screen is the system's video mode (the shell's settings, <mx/screen.h>)
+   by beam racing (<mx/hires.h>: 1080i a field of 1920 x 540, 480i one of
+   640 x 224, drawn in strips ahead of the beam, each strip from a record of
+   its own). The game draws in 1080 lines, as wide as the TV's shape (16:9
+   1920, 4:3 1440): vid_w x 1080, to the picture's mx_gs.w x mx_gs.h.
    A map's world is rp_world.c's, from maps/<name>.pmap beside the paks
    (tools/ps2map.py makes it from the BSP; a map without one is not drawn).
 
@@ -32,6 +35,7 @@
 #include <mx/hires.h>
 #include <mx/mem.h>
 #include <mx/mx.h>
+#include <mx/screen.h>
 #include <mx/sif.h>
 #include <mx/vm.h>
 
@@ -59,8 +63,15 @@ static cvar_t *r_ps2draw, *r_ps2shot, *r_ps2passes, *r_ps2beamat, *r_ps2fill, *r
 
 /* ---- the screen ------------------------------------------------------------------- */
 
-/* the game's 1920 columns to the picture's (r_ps2width) */
-#define XS ((float)mx_gs.w * (1.0f / 1920.0f))
+/* the screen (screen_init): the game's width (its height is 1080), the
+   picture's whole width (r_ps2width: half of it at times) and its lines, a
+   field's when interlaced; the mode's name and its shape */
+static u32 vid_w = 1920, pic_h = 540;
+u32 rp_full_w = 1920;
+static struct mx_screen scr;
+
+/* the game's columns to the picture's */
+#define XS ((float)mx_gs.w / (float)vid_w)
 
 /* beam racing's records, read by the DMAC: four frames, and four of each of
    the three strips. They hold CALLs (the draws lie elsewhere: rp_list.c): a
@@ -150,9 +161,38 @@ static void bins_choose(void) {
 	          mods[i].tex.base ? mods[i].tex.count : 0, mods[i].mdl.base ? mods[i].mdl.count : 0);
 }
 
+/* The system's video mode (video.mode) and the picture beam racing draws in
+   it: interlaced a field's lines (FRAME mode: both fields, the lower half a
+   line lower), progressive all; as wide as the mode's area at whole VCK a
+   pixel, but not wider than the TV shows (1080 lines 1920, 720p 1280, the
+   others 720: 640 in 480i). The game's width from the picture's shape. */
+static void screen_choose(void) {
+	struct mx_screen_conf conf;
+	struct mx_screen fill[64];
+	mx_screen_conf(&conf);
+	u32 mode = conf.mode;
+	const char *name = mx_screen_name(mode);
+	u32 most = name[0] == '1' && name[1] == '0' ? 1920 : !strncmp(name, "720", 3) ? 1280 : 720;
+	int n = mx_screen_fills(&conf, mode, fill, 64), got = 0;
+	if (n > 64)
+		n = 64;
+	for (int i = 0; i < n && !got; i++) {
+		const struct mx_screen *f = &fill[i];
+		int interlaced = strchr(name, 'i') != 0;
+		if (f->magv != 1 || f->w > most || (interlaced && !f->ffmd))
+			continue;
+		scr = *f, got = 1;
+	}
+	if (!got)
+		ri.Error(ERR_FATAL, "ps2: no picture for %s", name);
+	rp_full_w = scr.w, pic_h = scr.h;
+	vid_w = ((u32)scr.aspect * 1080 / 1000 + 1) & ~1u;
+}
+
 static void screen_init(void) {
 	if (screen_on)
 		return;
+	screen_choose();
 	/* r_ps2mode: what the settings below are when nothing sets them. 0 (the
 	   default), for the frame rate: the textures up to 128 texels. 1, for the
 	   picture: the textures up to 256 texels (a file of images made with
@@ -168,7 +208,7 @@ static void screen_init(void) {
 	   passes take 7 ms of a field for 12 and none is overtaken, and the
 	   textures of 256 fit GS memory. */
 	int mode = ri.Cvar_Get("r_ps2mode", "0", CVAR_ARCHIVE | CVAR_LATCH)->integer;
-	mx_hires_strip_lines((u32)ri.Cvar_Get("r_ps2strip", "128", CVAR_LATCH)->integer);
+	mx_hires_strip_lines((u32)ri.Cvar_Get("r_ps2strip", pic_h == 540 ? "128" : "0", CVAR_LATCH)->integer);
 	/* r_ps2merge 1 (the default): the picture's last 28 lines are no strip of
 	   their own in strips of 128 lines but the fourth's: four passes a field */
 	mx_hires_merge_last(ri.Cvar_Get("r_ps2merge", "1", CVAR_LATCH)->integer);
@@ -200,19 +240,24 @@ static void screen_init(void) {
 	   picture the half width is drawn into the same buffer (GS memory stays
 	   as it is, the GS fills half the pixels) */
 	int wcfg = ri.Cvar_Get("r_ps2width", "0", CVAR_LATCH)->integer;
-	u32 width = wcfg == 960 ? 960 : 1920;
-	dyn_width = wcfg == 0;
+	u32 width = wcfg > 0 && (u32)wcfg < rp_full_w ? rp_full_w / 2 : rp_full_w;
+	/* (not below 1280: a picture 640 wide is a third of 1080i's to fill) */
+	dyn_width = wcfg == 0 && rp_full_w >= 1280;
 	mx_hires_widths(dyn_width);
 	/* r_ps2margin: lines the beam is past a strip before that strip's pass may
 	   start. 8 was too few at 960 wide: a pass clears its strip first, there
 	   twice as fast, and reached the strip's last lines before the beam had
 	   shown them (black lines at the strips' edges, surfaces not drawn yet) */
 	mx_hires_margin(ri.Cvar_Get("r_ps2margin", "8", CVAR_LATCH)->integer);
-	if (mx_hires_init(&mx_video_1080i, width, 540, MX_GS_PSM_CT16S, rec, sizeof rec, (void *)0x70002000, 0x2000) < 0)
-		ri.Error(ERR_FATAL, "ps2: no 1080i, or its buffer does not fit");
+	struct mx_screen_conf conf;
+	struct mx_video_mode vm;
+	mx_screen_conf(&conf);
+	mx_screen_video(&conf, &scr, &vm);
+	if (mx_hires_init(&vm, width, pic_h, MX_GS_PSM_CT16S, rec, sizeof rec, (void *)0x70002000, 0x2000) < 0)
+		ri.Error(ERR_FATAL, "ps2: no %s, or its buffer does not fit", mx_screen_name(scr.mode));
 	u32 sbytes = mx_hires_strip_records(srec, sizeof srec);
-	ri.Printf(PRINT_ALL, "ps2: renderer: 1080i, %u wide, %u strips of %u lines, a strip's record %u KB\n", mx_gs.w,
-	          mx_hires_passes(), mx_hires_strip_height(), sbytes / 1024);
+	ri.Printf(PRINT_ALL, "ps2: renderer: %s, %u x %u, the game's %u x 1080, %u strips of %u lines, a strip's record %u KB\n",
+	          mx_screen_name(scr.mode), mx_gs.w, mx_gs.h, vid_w, mx_hires_passes(), mx_hires_strip_height(), sbytes / 1024);
 	/* r_ps2texfine: the units (32 KB of GS memory, taken from the cache's) of
 	   the pool for the first levels of textures of 256 texels, for a file of
 	   images made with max 256 (tools/ps2conv: CONVERT.ELF max=256) (0, the default: none, they
@@ -240,7 +285,7 @@ static void screen_init(void) {
 	              (u32)ri.Cvar_Get("r_ps2texstreamkb", "1024", 0)->integer);
 	/* the frames' chains: more frames wait to be shown at half the width
 	   (their passes take less), and the stream area's chains are more */
-	rp_list_init(width < 1920 || dyn_width || rp_tex_stream_pages() ? 1024 * 1024 : 768 * 1024);
+	rp_list_init(width < rp_full_w || dyn_width || rp_tex_stream_pages() ? 1024 * 1024 : 768 * 1024);
 	screen_on = 1;
 }
 
@@ -1349,13 +1394,13 @@ static void RP_DrawStretchPic(float x, float y, float w, float h, float s1, floa
 static void width_choose(void) {
 	if (r_ps2widthflip && r_ps2widthflip->integer < 0) {
 		/* a test: the whole width, -2 half, always */
-		width_asked = r_ps2widthflip->integer == -2 ? 960 : 1920;
+		width_asked = r_ps2widthflip->integer == -2 ? rp_full_w / 2 : rp_full_w;
 		mx_hires_width(width_asked);
 		return;
 	}
 	if (r_ps2widthflip && r_ps2widthflip->integer > 0) {
 		static u32 n;
-		width_asked = (n++ / (u32)r_ps2widthflip->integer) & 1 ? 1920 : 960;
+		width_asked = (n++ / (u32)r_ps2widthflip->integer) & 1 ? rp_full_w : rp_full_w / 2;
 		mx_hires_width(width_asked);
 		return;
 	}
@@ -1378,15 +1423,15 @@ static void width_choose(void) {
 		int hit = late != was_late;
 		was_late = late;
 		if (!half_now) {
-			width_asked = hit || passes > at * field ? 960 : 1920;
-			if (width_asked == 960)
+			width_asked = hit || passes > at * field ? rp_full_w / 2 : rp_full_w;
+			if (width_asked < rp_full_w)
 				hold = 60, mean = passes;
 		} else {
 			mean += (passes - mean) * 0.125f;
 			if (hit)
 				hold = 60;
 			hold -= hold > 0;
-			width_asked = !hold && 1.65f * mean < (at - 0.15f) * field && 1.65f * passes < (at - 0.05f) * field ? 1920 : 960;
+			width_asked = !hold && 1.65f * mean < (at - 0.15f) * field && 1.65f * passes < (at - 0.05f) * field ? rp_full_w : rp_full_w / 2;
 		}
 		mx_hires_width(width_asked);
 		return;
@@ -1394,7 +1439,7 @@ static void width_choose(void) {
 	int pressed = rp_tex_far_bias() >= 0.5f || passes > 0.8f * field;
 	if (!half_now) {
 		press_frames = pressed ? press_frames + 1 : 0;
-		width_asked = press_frames >= 10 ? 960 : 1920;
+		width_asked = press_frames >= 10 ? rp_full_w / 2 : rp_full_w;
 		if (press_frames >= 10)
 			press_frames = 0, calm_frames = 0;
 		mx_hires_width(width_asked);
@@ -1403,7 +1448,7 @@ static void width_choose(void) {
 	int fits = rp_tex_want_blocks() * 100 < rp_tex_full_blocks() * 85 && 1.6f * passes < 0.6f * field &&
 	           rp_tex_far_bias() == 0;
 	calm_frames = fits ? calm_frames + 1 : 0;
-	width_asked = calm_frames >= 120 ? 1920 : 960;
+	width_asked = calm_frames >= 120 ? rp_full_w : rp_full_w / 2;
 	mx_hires_width(width_asked);
 }
 
@@ -1452,9 +1497,9 @@ static void RP_BeginFrame(stereoFrame_t stereoFrame) {
 		scn.inst = ps2_inst;
 	}
 	if (dyn_width) {
-		int half = mx_gs.w < 1920;
+		int half = mx_gs.w < rp_full_w;
 		width_changes += half != half_now;
-		width_held += half && width_asked == 1920;
+		width_held += half && width_asked == rp_full_w;
 		half_now = half, half_frames += half;
 	}
 	if (mark_rays > st_mark_rays_max)
@@ -1589,7 +1634,7 @@ static void hud_draw(void) {
 		struct mx_vcache_stats vs;
 		mx_vcache_stats(&vs);
 		u32 n = 0;
-		Com_sprintf(hud_line[n++], 64, "%4u x 540 %s  %4.1f fps %5.1f ms", mx_gs.w,
+		Com_sprintf(hud_line[n++], 64, "%4u x %u %s  %4.1f fps %5.1f ms", mx_gs.w, mx_gs.h,
 		            dyn_width ? "dyn" : "   ", fr * 1e6f / us, us / 1000.0f / fr);
 		if (dyn_width)
 			Com_sprintf(hud_line[n++], 64, "half width %3u%% of frames", (now.half - w->half) * 100 / fr);
@@ -1617,7 +1662,7 @@ static void hud_draw(void) {
 	} else if (!w->t)
 		*w = now;
 	for (u32 i = 0; i < hud_n; i++)
-		hud_text(1920 - 14 * 40 - 24, 24 + 28 * (float)i, hud_line[i], font);
+		hud_text((float)vid_w - 14 * 40 - 24, 24 + 28 * (float)i, hud_line[i], font);
 }
 
 static void RP_EndFrame(int *frontEndMsec, int *backEndMsec) {
@@ -1673,7 +1718,7 @@ static void RP_EndFrame(int *frontEndMsec, int *backEndMsec) {
 			poly_px_sum += px;
 			if (px > poly_px_max)
 				poly_px_max = px;
-			poly_px_over += px > 2u * 1920 * 540;
+			poly_px_over += px > 2u * rp_full_w * pic_h;
 		}
 		st_frames++;
 	}
@@ -2211,10 +2256,10 @@ static void RP_BeginRegistration(glconfig_t *config) {
 	rp_debug = (unsigned)ri.Cvar_Get("r_ps2debug", "0", 0)->integer;
 	r_fastsky = ri.Cvar_Get("r_fastsky", "0", CVAR_ARCHIVE);
 	r_dynamiclight = ri.Cvar_Get("r_dynamiclight", "1", CVAR_ARCHIVE);
+	screen_init();
 	/* the Graphics menu's video mode: the one there is */
 	ri.Cvar_Get("r_availableModes", "", CVAR_ROM);
-	ri.Cvar_Set("r_availableModes", "1920x1080");
-	screen_init();
+	ri.Cvar_Set("r_availableModes", va("%ux1080", vid_w));
 	bins_choose();
 	/* no frame in flight draws what goes now: the map, the images */
 	world_free();
@@ -2225,9 +2270,9 @@ static void RP_BeginRegistration(glconfig_t *config) {
 	config->numTextureUnits = 1;
 	config->colorBits = 16, config->depthBits = 16;
 	config->driverType = GLDRV_ICD, config->hardwareType = GLHW_GENERIC;
-	config->vidWidth = 1920, config->vidHeight = 1080;
-	config->windowAspect = 16.0f / 9.0f;
-	config->displayFrequency = 60;
+	config->vidWidth = (int)vid_w, config->vidHeight = 1080;
+	config->windowAspect = (float)vid_w / 1080.0f;
+	config->displayFrequency = scr.hz;
 	config->isFullscreen = qtrue;
 	if (!pad++)
 		ri.IN_Init(NULL);
