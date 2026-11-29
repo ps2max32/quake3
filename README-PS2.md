@@ -16,6 +16,10 @@ make convert                             CONVERT.ELF: the same converter on the 
                                          and Stop; ps2/<game>/ beside the game)
 ```
 
+`REN=gl1` (the default) builds renderergl1 on libgl, `REN=ps2` the PS2's own renderer
+(`code/renderer_ps2`, `PLAN-PS2.md`). `make package` makes the store's package, `quake3`:
+the PS2's own renderer.
+
 `FRAMES=n` ends the program after n frames with a picture (`host:quake3.tga`) and the test end
 marker; `ARGS` is added to the command line.
 

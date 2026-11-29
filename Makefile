@@ -295,21 +295,18 @@ $(OUT)/CONVERT.ELF: $(wildcard $(HERE)/tools/ps2conv/*.[ch]) $(CONV_HASH)
 	@mkdir -p $(dir $@)
 	$(LLVM)/llvm-strip -o $@ $(MXSHELL_OUT)/app/q3convert.elf
 
-# The store's packages (ps2max32/store docs/index-format.md, "The package"),
-# released by the CI on a tag v*: quake3-gl (renderergl1 on libgl) and
-# quake3-ps2 (the PS2's own renderer), each <id>/ with quake3.elf,
-# CONVERT.ELF (its setup=) and code/ps2/game.ini; no game data
+# The store's package (ps2max32/store docs/index-format.md, "The package"),
+# released by the CI on a tag v*: quake3/ with quake3.elf (the PS2's own
+# renderer, REN=ps2), CONVERT.ELF (its setup=) and code/ps2/game.ini; no game
+# data. renderergl1 on libgl (REN=gl1) is built by make alone, not released
 PKG_DIR := $(OUT)/pkg
 package:
-	$(MAKE) REN=gl1 OUT=$(OUT)/gl $(OUT)/gl/quake3.elf
 	$(MAKE) REN=ps2 OUT=$(OUT)/ps2 $(OUT)/ps2/quake3.elf
 	$(MAKE) OUT=$(OUT) $(OUT)/CONVERT.ELF
-	for v in gl ps2; do \
-	  d=$(PKG_DIR)/quake3-$$v; rm -rf $$d && mkdir -p $$d && \
-	  $(LLVM)/llvm-strip -o $$d/quake3.elf $(OUT)/$$v/quake3.elf && \
+	d=$(PKG_DIR)/quake3; rm -rf $$d && mkdir -p $$d && \
+	  $(LLVM)/llvm-strip -o $$d/quake3.elf $(OUT)/ps2/quake3.elf && \
 	  cp $(OUT)/CONVERT.ELF $(HERE)/code/ps2/game.ini $$d/ && \
-	  (cd $(PKG_DIR) && rm -f $(OUT)/quake3-$$v-ps2max.zip && python3 -c 'import sys, os, zipfile; z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED); [z.write(os.path.join(d, f)) for d, _, fs in sorted(os.walk(sys.argv[2])) for f in sorted(fs)]; z.close()' $(OUT)/quake3-$$v-ps2max.zip quake3-$$v) || exit 1; \
-	done
+	  cd $(PKG_DIR) && rm -f $(OUT)/quake3-ps2max.zip && python3 -c 'import sys, os, zipfile; z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED); [z.write(os.path.join(d, f)) for d, _, fs in sorted(os.walk(sys.argv[2])) for f in sorted(fs)]; z.close()' $(OUT)/quake3-ps2max.zip quake3
 
 clean:
 	rm -rf $(OUT)
