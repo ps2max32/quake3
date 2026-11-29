@@ -40,6 +40,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <mx/debug.h>
+#include <mx/dev.h>
 #include <mx/loader.h>
 #include <mx/mx.h>
 #include <mx/pad.h>
@@ -149,7 +150,7 @@ static const char *const step_name[NSTEPS] = {"Textures", "Sounds", "Models", "M
 static const float step_share[NSTEPS] = {0.68f, 0.05f, 0.03f, 0.24f};
 static volatile int step = -1, finished, failed;
 static volatile u32 p_done, p_total;
-static char p_what[32], fail_msg[96];
+static char p_what[32], fail_msg[200];
 static int nmaps, map_at;
 static int prof_tex; /* tests: prof, the textures' profile (mx_prof) */
 /* tests: shot=<frames>, the screen to host:convert.tga after that many
@@ -161,6 +162,51 @@ static const char *here = "";
 static void progress(const char *what, u32 done, u32 total) {
   mx_snprintf(p_what, sizeof p_what, "%s", what);
   p_done = done, p_total = total;
+}
+
+/* the device this writes on (the game's directory, where the shell starts
+   it): its entry in the kernel's list; 0 when not found */
+static int dev_of_cwd(struct mx_dev_info *d) {
+  char cwd[MX_FIO_CWD_MAX];
+  if (mx_fio_getcwd(cwd, sizeof cwd) < 0)
+    return 0;
+  char *c = strchr(cwd, ':');
+  if (!c)
+    return 0;
+  c[1] = 0;
+  static struct mx_dev_info list[16];
+  int n = mx_dev_list(list, 16);
+  for (int i = 0; i < n && i < 16; i++)
+    if (!strcmp(list[i].name, cwd)) {
+      *d = list[i];
+      return 1;
+    }
+  return 0;
+}
+/* about what it writes: the paks' bytes of the directories to make, of
+   which the made files are about two fifths (the full game: 480 MiB of
+   paks, 195 MiB made) */
+static u32 need_mb(void) {
+  u32 mb = 0;
+  for (int i = 0; i < nunits; i++)
+    if (units[i].todo)
+      mb += units[i].weight / 5 * 2 >> 20;
+  return mb + 1;
+}
+/* what the device says about a failure: in d's words, "" when nothing */
+static void dev_note(char *b, u32 room) {
+  struct mx_dev_info d;
+  b[0] = 0;
+  if (!dev_of_cwd(&d))
+    return;
+  if (d.flags & MX_DEV_READONLY)
+    mx_snprintf(b, room, "%s cannot be written", d.name);
+  else if (d.kind == MX_DEV_MC)
+    mx_snprintf(b, room, "%s is a memory card: too small, install it on USB", d.name);
+  else if (d.free)
+    mx_snprintf(b, room, "%s: %u MB free, about %u MB needed", d.name, (u32)(d.free >> 20), need_mb());
+  else
+    mx_snprintf(b, room, "about %u MB needed on %s: is it full?", need_mb(), d.name);
 }
 
 static int make_one(int base);
@@ -176,8 +222,16 @@ static void work(void *arg) {
     step = -1, nmaps = 0, map_at = 0, p_done = p_total = 0;
     r = make_one(i == 0);
   }
-  if (r && !cv_cancel)
-    mx_snprintf(fail_msg, sizeof fail_msg, "%s could not be made (a full device?)", step >= 0 ? step_name[step] : "It");
+  if (r && !cv_cancel) {
+    char note[96];
+    dev_note(note, sizeof note);
+    if (cv_fail[0])
+      mx_snprintf(fail_msg, sizeof fail_msg, "%s: %s%s%s%s", step >= 0 ? step_name[step] : "It", cv_fail,
+                  note[0] ? " (" : "", note, note[0] ? ")" : "");
+    else
+      mx_snprintf(fail_msg, sizeof fail_msg, "%s could not be made%s%s%s", step >= 0 ? step_name[step] : "It",
+                  note[0] ? " (" : "", note, note[0] ? ")" : "");
+  }
   failed = r != 0;
   finished = 1;
 }
@@ -185,6 +239,7 @@ static void work(void *arg) {
 /* one directory: the game's (base: with its maps) or a mod's */
 static int make_one(int base) {
   char p[160], tex[160], s2[160];
+  cv_fail[0] = 0;
   cv_mkdir("ps2");
   cv_mkdir(outdir);
   /* the old stamp first away: what follows is half made until the new one */
@@ -331,7 +386,7 @@ static void draw(void) {
   d_rect(slab.x, slab.y + slab.h * (1 - 0.62f * k), slab.x + slab.w, slab.y + slab.h, argb(C_LAMP, 0.05f),
          argb(C_LAMP, 0.22f));
   /* the game and its data's version; what is going on */
-  char t[96], where[128];
+  char t[96], where[220];
   int stopped = finished && cv_cancel;
   mx_snprintf(t, sizeof t, "%s" DOT "%s", title, unit_at ? units[unit_at].name : version_name);
   float tw = d_text_w(FONT_TITLE, t);
@@ -512,7 +567,25 @@ int main(int argc, char **argv) {
   video_apply();
   cover_load();
   cv_progress = progress;
-  mx_thread_start(work, 0, stack, sizeof stack, mx_thread_prio(mx_thread_self()) + 1);
+  /* before anything is written: the game's paks not there (a wrong
+     directory, or none copied yet), a device that cannot hold it */
+  struct mx_dev_info dv;
+  unit_use(0);
+  stamp_make();
+  if (!stamp_weight) {
+    /* as the user sees it: the game's directory is PS2MAX/<game>/, so
+       game.ini's ../DATA/... is PS2MAX/DATA/... */
+    mx_snprintf(fail_msg, sizeof fail_msg, "no PK3 files of the game in %s%s/", strncmp(gamedir, "../", 3) ? "" : "PS2MAX/",
+                strncmp(gamedir, "../", 3) ? gamedir : gamedir + 3);
+    failed = 1, finished = 1;
+  } else if (dev_of_cwd(&dv) &&
+      ((dv.flags & MX_DEV_READONLY) || dv.kind == MX_DEV_MC || (dv.free && (u32)(dv.free >> 20) < need_mb()))) {
+    char note[96];
+    dev_note(note, sizeof note);
+    mx_snprintf(fail_msg, sizeof fail_msg, "%s", note);
+    failed = 1, finished = 1;
+  } else
+    mx_thread_start(work, 0, stack, sizeof stack, mx_thread_prio(mx_thread_self()) + 1);
   u32 end_at = 0;
   for (;;) {
     /* while it works, the screen about ten times a second (its frames take

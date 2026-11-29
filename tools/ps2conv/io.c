@@ -9,6 +9,7 @@
 static void progress_none(const char *what, u32 done, u32 total) { (void)what, (void)done, (void)total; }
 void (*cv_progress)(const char *what, u32 done, u32 total) = progress_none;
 volatile int cv_cancel;
+char cv_fail[128];
 
 #ifdef CV_PS2
 #include <mx/debug.h>
@@ -17,17 +18,23 @@ volatile int cv_cancel;
 
 struct cv_file {
   int fd;
+  u32 written;
+  char path[96];
 };
 cv_file *cv_open(const char *path, int write) {
   int fd = mx_fio_open(path, write ? MX_FIO_WRONLY | MX_FIO_CREAT | MX_FIO_TRUNC : MX_FIO_RDONLY);
-  if (fd < 0)
+  if (fd < 0) {
+    if (write && !cv_fail[0])
+      mx_snprintf(cv_fail, sizeof cv_fail, "could not create %s", path);
     return 0;
+  }
   cv_file *f = malloc(sizeof *f);
   if (!f) {
     mx_fio_close(fd);
     return 0;
   }
-  f->fd = fd;
+  f->fd = fd, f->written = 0;
+  mx_snprintf(f->path, sizeof f->path, "%s", path);
   return f;
 }
 int cv_read(cv_file *f, void *buf, u32 n) {
@@ -42,7 +49,15 @@ int cv_read(cv_file *f, void *buf, u32 n) {
   }
   return (int)got;
 }
-int cv_write(cv_file *f, const void *buf, u32 n) { return mx_fio_write(f->fd, buf, n) == 0 ? 0 : -1; }
+int cv_write(cv_file *f, const void *buf, u32 n) {
+  if (mx_fio_write(f->fd, buf, n) == 0) {
+    f->written += n;
+    return 0;
+  }
+  if (!cv_fail[0])
+    mx_snprintf(cv_fail, sizeof cv_fail, "writing %s failed after %u MB", f->path, (f->written + (1u << 19)) >> 20);
+  return -1;
+}
 int cv_seek(cv_file *f, u32 off) { return mx_fio_lseek(f->fd, (s32)off, MX_FIO_SEEK_SET) == (int)off ? 0 : -1; }
 u32 cv_size(cv_file *f) {
   int at = mx_fio_lseek(f->fd, 0, MX_FIO_SEEK_CUR);
@@ -102,8 +117,11 @@ struct cv_file {
 };
 cv_file *cv_open(const char *path, int write) {
   FILE *fp = fopen(path, write ? "wb" : "rb");
-  if (!fp)
+  if (!fp) {
+    if (write && !cv_fail[0])
+      snprintf(cv_fail, sizeof cv_fail, "could not create %s", path);
     return 0;
+  }
   cv_file *f = malloc(sizeof *f);
   f->f = fp;
   return f;
@@ -112,7 +130,13 @@ int cv_read(cv_file *f, void *buf, u32 n) {
   size_t r = fread(buf, 1, n, f->f);
   return ferror(f->f) ? -1 : (int)r;
 }
-int cv_write(cv_file *f, const void *buf, u32 n) { return fwrite(buf, 1, n, f->f) == n ? 0 : -1; }
+int cv_write(cv_file *f, const void *buf, u32 n) {
+  if (fwrite(buf, 1, n, f->f) == n)
+    return 0;
+  if (!cv_fail[0])
+    snprintf(cv_fail, sizeof cv_fail, "writing failed");
+  return -1;
+}
 int cv_seek(cv_file *f, u32 off) { return fseek(f->f, (long)off, SEEK_SET); }
 u32 cv_size(cv_file *f) {
   long at = ftell(f->f);

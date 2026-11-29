@@ -41,6 +41,9 @@ void cv_remove(const char *path);
 /* progress and messages: what is being done (a part's name), done of total */
 extern void (*cv_progress)(const char *what, u32 done, u32 total);
 void cv_log(const char *fmt, ...);
+/* the first file that could not be made or written (cv_open for writing,
+   cv_write), as the failure's screen says it: "" when none */
+extern char cv_fail[128];
 extern volatile int cv_cancel; /* set by the caller: the work stops, < 0 */
 
 /* ---- a game directory's paks (pk3.c) ---- */
