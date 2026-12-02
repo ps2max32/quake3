@@ -346,12 +346,15 @@ const char *NET_AdrToStringwPort(netadr_t a) { return NET_AdrToString(a); }
 /* ---- the pad ---------------------------------------------------------------- */
 
 static int pad_ok;
+int Key_GetCatcher(void);
 static const struct {
 	u32 bit;
 	int key;
+	int menu; /* the key in the menus and the console, 0: the same. A console's
+	             buttons there: X enter (K_JOY1 is), O back (escape) */
 } pad_keys[] = {
 	{MX_PAD_UP, K_UPARROW},     {MX_PAD_DOWN, K_DOWNARROW}, {MX_PAD_LEFT, K_LEFTARROW},
-	{MX_PAD_RIGHT, K_RIGHTARROW}, {MX_PAD_CROSS, K_JOY1},   {MX_PAD_CIRCLE, K_JOY2},
+	{MX_PAD_RIGHT, K_RIGHTARROW}, {MX_PAD_CROSS, K_JOY1},   {MX_PAD_CIRCLE, K_JOY2, K_ESCAPE},
 	{MX_PAD_SQUARE, K_JOY3},    {MX_PAD_TRIANGLE, K_JOY4},  {MX_PAD_R1, K_MOUSE1},
 	{MX_PAD_R2, K_JOY5},        {MX_PAD_L1, K_JOY6},        {MX_PAD_L2, K_JOY7},
 	{MX_PAD_START, K_ESCAPE},   {MX_PAD_SELECT, K_JOY8},
@@ -368,10 +371,15 @@ void IN_Frame(void) {
 	static u32 last;
 	u32 held = mx_pad_buttons(0);
 	int t = Sys_Milliseconds();
+	static int down[ARRAY_LEN(pad_keys)]; /* the key each button pressed: released the same */
+	int menu = (Key_GetCatcher() & (KEYCATCH_UI | KEYCATCH_CONSOLE)) != 0;
 	for (unsigned i = 0; i < ARRAY_LEN(pad_keys); i++) {
 		u32 b = pad_keys[i].bit;
-		if ((held ^ last) & b)
-			Com_QueueEvent(t, SE_KEY, pad_keys[i].key, (held & b) != 0, 0, NULL);
+		if (!((held ^ last) & b))
+			continue;
+		if (held & b)
+			down[i] = menu && pad_keys[i].menu ? pad_keys[i].menu : pad_keys[i].key;
+		Com_QueueEvent(t, SE_KEY, down[i], (held & b) != 0, 0, NULL);
 	}
 	last = held;
 	/* the sticks: axes 0, 1 left (side, forward), 2, 3 right (yaw, pitch), in
