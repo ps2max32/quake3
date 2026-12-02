@@ -1,14 +1,14 @@
 # q3view: the PS2 renderer's world of a map, flown along a recorded camera
 # (q3view.c's head; PLAN-PS2.md, phase 1).
 #
-#   make [OUT=<dir>]     $(OUT)/q3view.elf (build/apps/q3view), an MXOS program
+#   make [OUT=<dir>]     $(OUT)/q3view.elf (build/games/q3view), an MXOS program
 #   make map MAP=q3dm6   $(OUT)/$(MAP).pmap from the paks in Q3DATA
 
 HERE     := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 Q3       := $(abspath $(HERE)/../..)
 PS2MAX   ?= $(abspath $(Q3)/../..)
 MAXSDK   ?= $(PS2MAX)/libs/maxsdk
-OUT      ?= $(PS2MAX)/build/apps/q3view
+OUT      ?= $(PS2MAX)/build/games/q3view
 REN      := $(Q3)/code/renderer_ps2
 VSM_DIRS := $(REN)/vu
 all: $(OUT)/q3view.elf

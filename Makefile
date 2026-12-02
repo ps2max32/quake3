@@ -31,7 +31,7 @@ HERE     := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 PS2MAX   ?= $(abspath $(HERE)/../..)
 MAXSDK   ?= $(PS2MAX)/libs/maxsdk
 REN      ?= gl1
-OUT      ?= $(PS2MAX)/build/apps/quake3$(if $(filter-out gl1,$(REN)),-$(REN))
+OUT      ?= $(PS2MAX)/build/games/quake3$(if $(filter-out gl1,$(REN)),-$(REN))
 all: $(OUT)/quake3.elf
 ifeq ($(REN),gl1)
 MXGL     ?= $(PS2MAX)/libs/libgl
@@ -245,7 +245,7 @@ run: $(OUT)/quake3.elf
 # PS2 runs, below): the textures as 8-bit paletted ones (the renderer takes a
 # mipmapped image's .p8 before the original, TEXMAX texels a side at most)
 # and the sounds as ADPCM, pks next to the paks
-PS2CONV := $(PS2MAX)/build/apps/quake3/ps2conv/ps2conv
+PS2CONV := $(PS2MAX)/build/games/quake3/ps2conv/ps2conv
 $(PS2CONV): $(wildcard $(HERE)/tools/ps2conv/*.[ch])
 	$(MAKE) -C $(HERE)/tools/ps2conv
 TEXMAX ?= 128
