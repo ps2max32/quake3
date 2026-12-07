@@ -12,8 +12,9 @@ make pak                                 build/pcsx2-test/baseq3/ps2tex.pk3: the
                                          sounds as SPU ADPCM (tools/ps2conv on the PC)
 make convert                             CONVERT.ELF: the same converter on the PS2 (the
                                          game.ini's setup=: the user's data made there
-                                         before the first start, with a progress screen
-                                         and Stop; ps2/<game>/ beside the game)
+                                         after its download or when Play finds it not made,
+                                         without a screen: the shell shows the progress;
+                                         ps2/<game>/ beside the game)
 ```
 
 `REN=gl1` (the default) builds renderergl1 on libgl, `REN=ps2` the PS2's own renderer

@@ -270,15 +270,16 @@ $(RUNDIR)/baseq3/maps/$(MAP).pmap: $(PS2CONV) $(RUNDIR)/baseq3/ps2tex.pk3
 	@mkdir -p $(dir $@)
 	$(PS2CONV) map $@ "$(Q3DATA)" $(MAP) $(RUNDIR)/baseq3/ps2tex.pk3
 
-# CONVERT.ELF: the same converter on the PS2, the game's setup= (game.ini):
-# the user's data made there at the first start, on the store's install
-# screen (MXSHELL's drawing: its `app` target builds it)
+# CONVERT.ELF: the same converter on the PS2, without a screen, the game's
+# setup= (game.ini): the user's data made there after its download or when
+# Play finds it not made; MXSHELL shows its progress (its downloader's port: the
+# message is in its src/dl.h, the only thing of the shell this uses)
 MXSHELL ?= $(PS2MAX)/apps/mxshell
-# its build directory, given to its make (an OUT given here would reach it too)
-MXSHELL_OUT ?= $(PS2MAX)/build/apps/mxshell
 CONV_JPEG := $(filter-out %/jmemansi.c %/jmemdos.c %/jmemmac.c %/jmemname.c,$(wildcard $(JPEG)/j*.c))
+# zlib's inflate, for the paks (pk3.c)
+CONV_ZLIB := $(addprefix $(ZLIB)/,inflate.c inftrees.c inffast.c zutil.c adler32.c crc32.c)
 # Its version, in the stamp it writes: a hash of the sources that decide
-# what it makes (not ps2.c and io.c: its screen and its files), so that any
+# what it makes (not ps2.c and io.c: its progress and its files), so that any
 # change to them makes the data again at the game's next start
 CONV_MADE := $(addprefix $(HERE)/tools/ps2conv/,conv.h pk3.c snd.c bin.c map.c pak.c) $(CONV_JPEG)
 CONV_HASH := $(OUT)/ps2conv/hash.c
@@ -287,13 +288,27 @@ $(CONV_HASH): FORCE
 	@line="const char cv_hash[] = \"$$(cat $(CONV_MADE) | sha256sum | cut -c1-16)\";"; \
 	  [ "$$(cat $@ 2>/dev/null)" = "$$line" ] || echo "$$line" > $@
 FORCE:
-CONV_SRCS := $(addprefix $(HERE)/tools/ps2conv/,ps2.c io.c pk3.c snd.c bin.c map.c pak.c) $(CONV_JPEG) $(CONV_HASH)
-convert: $(OUT)/CONVERT.ELF
-$(OUT)/CONVERT.ELF: $(wildcard $(HERE)/tools/ps2conv/*.[ch]) $(CONV_HASH)
-	$(MAKE) -C $(MXSHELL) OUT=$(MXSHELL_OUT) app APP=q3convert APP_SRCS="$(CONV_SRCS)" \
-	        APP_CFLAGS="-DCV_PS2 -I$(HERE)/tools/ps2conv -I$(JPEG) -Wno-unused-parameter"
+CONV_SRCS := $(addprefix $(HERE)/tools/ps2conv/,ps2.c io.c pk3.c snd.c bin.c map.c pak.c) $(CONV_JPEG) $(CONV_ZLIB)
+CONV_OBJS := $(patsubst %.c,$(OUT)/convert/%.o,$(notdir $(CONV_SRCS))) $(OUT)/convert/hash.o
+CONV_CFLAGS = $(filter-out -ffreestanding,$(CFLAGS)) -MMD -nostdlibinc -isystem $(PICOLIBC)/include \
+              -DCV_PS2 -I$(HERE)/tools/ps2conv -I$(JPEG) -I$(ZLIB) -I$(MXSHELL)/src -Wno-unused-parameter
+$(OUT)/convert/%.o: $(HERE)/tools/ps2conv/%.c
 	@mkdir -p $(dir $@)
-	$(LLVM)/llvm-strip -o $@ $(MXSHELL_OUT)/app/q3convert.elf
+	$(CC) $(CONV_CFLAGS) -c $< -o $@
+$(OUT)/convert/%.o: $(JPEG)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CONV_CFLAGS) -w -c $< -o $@
+$(OUT)/convert/%.o: $(ZLIB)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CONV_CFLAGS) -w -c $< -o $@
+$(OUT)/convert/hash.o: $(CONV_HASH)
+	@mkdir -p $(dir $@)
+	$(CC) $(CONV_CFLAGS) -c $< -o $@
+convert: $(OUT)/CONVERT.ELF
+# its maps want a deep stack (the version with a screen ran them on a thread of 256 KiB)
+$(OUT)/CONVERT.ELF: $(CONV_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
+	$(call link,$(OUT)/convert/convert.elf,--defsym=__mx_stack_size=0x40000 $(MX_CRT0) $(CONV_OBJS) $(LIBC_LIBS))
+	$(LLVM)/llvm-strip -o $@ $(OUT)/convert/convert.elf
 
 # The store's package (ps2max32/store docs/index-format.md, "The package"),
 # released by the CI on a tag v*: quake3/ with quake3.elf (the PS2's own
